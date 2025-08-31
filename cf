@@ -1,0 +1,133 @@
+const { Client, GatewayIntentBits } = require("discord.js");
+const sqlite3 = require("sqlite3").verbose();
+
+const client = new Client({
+  intents: [
+    GatewayIntentBits.Guilds,
+    GatewayIntentBits.GuildMessages,
+    GatewayIntentBits.MessageContent
+  ]
+});
+
+// قاعدة البيانات
+const db = new sqlite3.Database("./currency.db");
+db.run("CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, balance INTEGER)");
+
+function addBalance(userId, amount, callback) {
+  db.get("SELECT balance FROM users WHERE id = ?", [userId], (err, row) => {
+    if (row) {
+      let newBal = row.balance + amount;
+      db.run("UPDATE users SET balance = ? WHERE id = ?", [newBal, userId]);
+      callback(newBal);
+    } else {
+      db.run("INSERT INTO users (id, balance) VALUES (?, ?)", [userId, amount]);
+      callback(amount);
+    }
+  });
+}
+
+function getBalance(userId, callback) {
+  db.get("SELECT balance FROM users WHERE id = ?", [userId], (err, row) => {
+    if (row) {
+      callback(row.balance);
+    } else {
+      callback(0);
+    }
+  });
+}
+
+client.on("messageCreate", msg => {
+  if (msg.author.bot) return;
+
+  // امر daily
+  if (msg.content === "!daily") {
+    addBalance(msg.author.id, 100, newBal => {
+      msg.reply(`خدت 100 CF! رصيدك دلوقتي: ${newBal} CF`);
+    });
+  }
+
+  // امر balance
+  if (msg.content === "!bal") {
+    getBalance(msg.author.id, bal => {
+      msg.reply(`رصيدك: ${bal} CF`);
+    });
+  }
+
+  // امر give
+  if (msg.content.startsWith("!give")) {
+    const args = msg.content.split(" ");
+    const target = msg.mentions.users.first();
+    const amount = parseInt(args[2]);
+
+    if (!target || isNaN(amount)) {
+      return msg.reply("❌ استخدم: `!give @User رقم`");
+    }
+
+    getBalance(msg.author.id, senderBal => {
+      if (senderBal < amount) {
+        return msg.reply("❌ معاكش رصيد كفاية!");
+      }
+
+      addBalance(msg.author.id, -amount, newSenderBal => {
+        addBalance(target.id, amount, newTargetBal => {
+          msg.reply(`✅ حولت ${amount} CF لـ ${target.username}. رصيدك الجديد: ${newSenderBal} CF`);
+        });
+      });
+    });
+  }
+
+  // امر leaderboard
+  if (msg.content === "!leaderboard") {
+    db.all("SELECT id, balance FROM users ORDER BY balance DESC LIMIT 10", (err, rows) => {
+      if (rows.length === 0) {
+        return msg.reply("مفيش حد معاه رصيد لسه!");
+      }
+      let board = rows
+        .map((row, i) => `${i + 1}. <@${row.id}> - ${row.balance} CF`)
+        .join("\n");
+      msg.reply("🏆 **أغنى 10 أشخاص في السيرفر:**\n" + board);
+    });
+  }
+
+  // امر shop
+  if (msg.content === "!shop") {
+    msg.reply(
+      "🛒 **متجر CF → Credits**\n" +
+      "1️⃣ 1000 CF = 10k Credit\n" +
+      "2️⃣ 2000 CF = 20k Credit\n" +
+      "3️⃣ 5000 CF = 50k Credit\n" +
+      "استخدم: `!buy رقم_CF` (مثال: !buy 1000)"
+    );
+  }
+
+  // امر buy
+  if (msg.content.startsWith("!buy")) {
+    const args = msg.content.split(" ");
+    const amount = parseInt(args[1]);
+
+    if (![1000, 2000, 5000].includes(amount)) {
+      return msg.reply("❌ لازم تختار: 1000 أو 2000 أو 5000 CF");
+    }
+
+    // جدول الأسعار
+    const exchangeRates = {
+      1000: "10k Credit",
+      2000: "20k Credit",
+      5000: "50k Credit"
+    };
+
+    getBalance(msg.author.id, bal => {
+      if (bal < amount) {
+        return msg.reply("❌ معاكش CF كفاية!");
+      }
+
+      addBalance(msg.author.id, -amount, newBal => {
+        msg.reply(
+          `✅ اشتريت ${exchangeRates[amount]} مقابل ${amount} CF.\nرصيدك الجديد: ${newBal} CF`
+        );
+      });
+    });
+  }
+});
+
+client.login("توكن_البوت_بتاعك");
